@@ -63,7 +63,8 @@ pre{background:var(--card);border:1px solid var(--line);border-radius:10px;paddi
 const $=s=>document.querySelector(s),sleep=ms=>new Promise(r=>setTimeout(r,ms));
 const log=m=>{const l=$('#log');l.textContent+=m+'\n';if(l.textContent.length>20000)l.textContent=l.textContent.slice(-10000);l.scrollTop=l.scrollHeight};
 const setSt=(t,on)=>{$('#st').textContent=t;$('#st').className=on?'on':''};
-const SERV=[0xfff0,0xffe0,0x18f0,'e7810a71-73ae-499d-8c15-faa9aef0c3f2'];
+const SERV=['0000fff0-0000-1000-8000-00805f9b34fb','0000ffe0-0000-1000-8000-00805f9b34fb','000018f0-0000-1000-8000-00805f9b34fb','e7810a71-73ae-499d-8c15-faa9aef0c3f2'];
+const descr=e=>{let t;try{t=(e&&(e.name||e.message))?(e.name||'')+' '+(e.message||''):(typeof e==='string'?e:JSON.stringify(e))}catch(x){t=String(e)}return (t&&t!=='{}')?t:'errore sconosciuto ('+String(e)+')'};
 const SKIP=['00001800','00001801','0000180a','0000180f'];
 const DEF=[
 {n:'Giri motore',c:'010C',f:'(A*256+B)/4',u:'giri/min',a:''},
@@ -114,7 +115,7 @@ async function connect(){
    log('> '+c);log(await send(c,c==='ATZ'?6000:3000))
   }
   log('> 0100');log(await send('0100',8000));
- }catch(e){setSt('errore: '+e.name+' '+e.message);log('Errore: '+e.name+' '+e.message)}
+ }catch(e){const t=descr(e);setSt('errore: '+t);log('Errore: '+t)}
 }
 
 function send(cmd,to=3000){
