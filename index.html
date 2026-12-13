@@ -1,0 +1,242 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<title>DPF Monitor</title>
+<meta name="claude:search" content="Web app per iPhone che si collega via Bluetooth LE a un adattatore ELM327 e legge i dati dell’auto, come il carico del filtro antiparticolato (DPF) e lo stato di rigenerazione. Ha una console per comandi AT e UDS, uno scanner di identificatori e un cruscotto con allarme sonoro. Da aprire nel browser Bluefy.">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<style>
+:root{--bg:#f3f1ee;--fg:#1d2127;--card:#fff;--mut:#6b7280;--line:#d9d5cf;--acc:#b4540a;--ok:#1f7a4d;--bad:#b3261e;
+box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px);color-scheme:light}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#14181d;--fg:#ecebe7;--card:#1e242b;--mut:#98a1ad;--line:#333b45;--acc:#f0a15a;--ok:#5fcf97;--bad:#ff7b72;color-scheme:dark}}
+:root[data-theme="dark"]{--bg:#14181d;--fg:#ecebe7;--card:#1e242b;--mut:#98a1ad;--line:#333b45;--acc:#f0a15a;--ok:#5fcf97;--bad:#ff7b72;color-scheme:dark}
+*{box-sizing:border-box}
+html{scroll-padding-top:env(safe-area-inset-top,0px)}
+body{margin:0;background:var(--bg);color:var(--fg);font:16px/1.4 -apple-system,"SF Pro Text",system-ui,Roboto,sans-serif;padding:12px;max-width:640px;margin-inline:auto}
+h1{font-size:22px;margin:4px 0 2px}h2{font-size:16px;margin:22px 0 8px}
+.mut{color:var(--mut);font-size:14px}
+button{font:inherit;padding:10px 14px;border-radius:10px;border:1px solid var(--line);background:var(--card);color:var(--fg)}
+button.p{background:var(--acc);color:#fff;border-color:var(--acc);font-weight:600}
+input{font:inherit;padding:8px;border-radius:8px;border:1px solid var(--line);background:var(--card);color:var(--fg);width:100%;min-width:0}
+.row{display:flex;gap:8px;margin:8px 0;flex-wrap:wrap}.row>*{flex:1}
+#alarm{display:none;background:var(--bad);color:#fff;padding:14px;border-radius:12px;font-weight:700;font-size:18px;margin:10px 0}
+#dash{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:10px 12px}
+.card .n{font-size:13px;color:var(--mut)}
+.card .v{font-size:34px;font-weight:700;font-variant-numeric:tabular-nums;letter-spacing:-.5px}
+.card .v small{font-size:14px;font-weight:400;color:var(--mut);margin-left:4px;letter-spacing:0}
+.card.al{border-color:var(--bad);border-width:2px}.card.off .v{color:var(--mut);font-size:16px;font-weight:400}
+.cfg{display:grid;grid-template-columns:1fr 1fr;gap:6px;background:var(--card);border:1px solid var(--line);border-radius:12px;padding:10px;margin-bottom:8px}
+.cfg .w{grid-column:1/3}
+label{font-size:12px;color:var(--mut)}
+pre{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:10px;font:12px/1.35 ui-monospace,Menlo,monospace;height:220px;overflow:auto;white-space:pre-wrap;word-break:break-all;margin:8px 0}
+#st{font-weight:600}.on{color:var(--ok)}
+</style>
+</head>
+<body>
+<h1>DPF Monitor</h1>
+<div class="mut">Stato: <span id="st">non connesso</span></div>
+<div class="mut" id="diag"></div>
+<div class="row"><button class="p" id="bc">Connetti</button><button id="bd">Disconnetti</button></div>
+<div id="alarm"></div>
+
+<h2>Cruscotto</h2>
+<div class="row"><button class="p" id="bs">Avvia lettura</button></div>
+<div id="dash"></div>
+
+<h2>Parametri</h2>
+<p class="mut">Ogni riga manda un comando e calcola il valore con la formula. Nella formula A, B, C… sono i byte di dati della risposta (i primi byte con il codice di risposta sono già tolti). Se il valore dell’allarme è vero, suona l’avviso. I comandi con XXXX non sono ancora configurati e vengono saltati.</p>
+<div id="cfg"></div>
+<div class="row"><button id="ba">Aggiungi parametro</button><button id="br">Ripristina elenco</button></div>
+
+<h2>Console</h2>
+<div class="row"><input id="ci" placeholder="Comando, ad esempio 010C o 22F190" autocapitalize="characters" autocorrect="off"><button id="cs" style="flex:0 0 auto">Invia</button></div>
+<pre id="log"></pre>
+<button id="cl">Svuota log</button>
+
+<h2>Scanner identificatori (servizio 22)</h2>
+<p class="mut">Prova una serie di identificatori in sola lettura sulla centralina motore e scrive nel log solo quelli che rispondono. Avvialo con l’auto ferma e il quadro acceso.</p>
+<div class="row"><input id="s1" value="F400" aria-label="Da"><input id="s2" value="F4FF" aria-label="A"></div>
+<div class="row"><button id="bz">Avvia scansione</button><span class="mut" id="sp" style="flex:0 0 60px;align-self:center"></span></div>
+
+<script>
+const $=s=>document.querySelector(s),sleep=ms=>new Promise(r=>setTimeout(r,ms));
+const log=m=>{const l=$('#log');l.textContent+=m+'\n';if(l.textContent.length>20000)l.textContent=l.textContent.slice(-10000);l.scrollTop=l.scrollHeight};
+const setSt=(t,on)=>{$('#st').textContent=t;$('#st').className=on?'on':''};
+const SERV=[0xfff0,0xffe0,0x18f0,'e7810a71-73ae-499d-8c15-faa9aef0c3f2'];
+const SKIP=['00001800','00001801','0000180a','0000180f'];
+const DEF=[
+{n:'Giri motore',c:'010C',f:'(A*256+B)/4',u:'giri/min',a:''},
+{n:'Velocità',c:'010D',f:'A',u:'km/h',a:''},
+{n:'Temp. refrigerante',c:'0105',f:'A-40',u:'°C',a:''},
+{n:'Temp. DPF ingresso',c:'017C',f:'(B*256+C)/10-40',u:'°C',a:''},
+{n:'Fuliggine DPF',c:'22XXXX',f:'A',u:'%',a:''},
+{n:'Rigenerazione',c:'22XXXX',f:'A',u:'',a:'v>0'}];
+let items=DEF.map(x=>({...x}));
+try{const s=localStorage.getItem('dpf_items');if(s)items=JSON.parse(s)}catch(e){}
+const save=()=>{try{localStorage.setItem('dpf_items',JSON.stringify(items))}catch(e){}};
+
+let dev,chW,chN,buf='',waiter=null,queue=Promise.resolve(),running=false,scanning=false,actx,beepT=null,wl=null;
+const enc=new TextEncoder(),dec=new TextDecoder();
+
+function beep(){try{const o=actx.createOscillator(),g=actx.createGain();o.frequency.value=880;g.gain.value=.4;o.connect(g);g.connect(actx.destination);o.start();o.stop(actx.currentTime+.35)}catch(e){}}
+const alarms=new Set();
+function updAlarm(){
+ const a=$('#alarm');
+ if(alarms.size){a.style.display='block';a.textContent='Attivo: '+[...alarms].join(', ')+'. Non spegnere l’auto.';if(!beepT){beep();beepT=setInterval(beep,1500)}}
+ else{a.style.display='none';if(beepT){clearInterval(beepT);beepT=null}}
+}
+
+async function connect(){
+ try{
+  actx=actx||new (window.AudioContext||window.webkitAudioContext)();
+  dev=await navigator.bluetooth.requestDevice({acceptAllDevices:true,optionalServices:SERV});
+  dev.addEventListener('gattserverdisconnected',()=>{setSt('disconnesso');running=false;scanning=false;$('#bs').textContent='Avvia lettura'});
+  setSt('connessione…');
+  const srv=await dev.gatt.connect();
+  chW=chN=null;
+  for(const s of await srv.getPrimaryServices()){
+   if(SKIP.some(k=>s.uuid.startsWith(k)))continue;
+   for(const c of await s.getCharacteristics()){
+    const p=c.properties;
+    if(!chN&&(p.notify||p.indicate))chN=c;
+    if(!chW&&(p.write||p.writeWithoutResponse))chW=c;
+   }
+  }
+  if(!chN||!chW){setSt('caratteristiche non trovate');log('Nessuna caratteristica di scrittura o notifica trovata.');return}
+  chN.addEventListener('characteristicvaluechanged',e=>{
+   buf+=dec.decode(e.target.value);
+   if(buf.includes('>')&&waiter){const r=buf;buf='';const w=waiter;waiter=null;w(r)}
+  });
+  await chN.startNotifications();
+  setSt('connesso a '+(dev.name||'adattatore'),true);
+  for(const c of ['ATZ','ATE0','ATL0','ATS0','ATH0','ATAT1','ATSP6','ATSH7E0','ATCRA7E8']){
+   log('> '+c);log(await send(c,c==='ATZ'?6000:3000))
+  }
+  log('> 0100');log(await send('0100',8000));
+ }catch(e){setSt('errore: '+e.name+' '+e.message);log('Errore: '+e.name+' '+e.message)}
+}
+
+function send(cmd,to=3000){
+ const run=async()=>{
+  if(!chW)return '[non connesso]';
+  buf='';
+  const p=new Promise(res=>{waiter=res;setTimeout(()=>{if(waiter===res){waiter=null;const r=buf;buf='';res(r+'[timeout]')}},to)});
+  const d=enc.encode(cmd+'\r');
+  for(let i=0;i<d.length;i+=20){
+   const part=d.slice(i,i+20);
+   if(chW.properties.writeWithoutResponse)await chW.writeValueWithoutResponse(part);else await chW.writeValue(part);
+  }
+  const r=await p;
+  return r.replace(/>/g,'').split(/[\r\n]+/).map(s=>s.trim()).filter(Boolean).join('\n');
+ };
+ const t=queue.then(run);queue=t.catch(()=>{});return t;
+}
+
+function parse(r){
+ if(/NO DATA|ERROR|UNABLE|STOPPED|BUS|\?|timeout|non connesso/i.test(r))return null;
+ let hx='';
+ for(const l of r.split('\n')){
+  if(/^[0-9A-F]:/i.test(l))hx+=l.slice(2);
+  else if(/^[0-9A-F]{3}$/i.test(l))continue;
+  else if(/^[0-9A-F ]+$/i.test(l))hx+=l;
+ }
+ const m=hx.replace(/\s/g,'').match(/../g);
+ if(!m)return null;
+ const b=m.map(x=>parseInt(x,16));
+ if(b[0]===0x7f)return{neg:b[2]};
+ return{b:b.slice(b[0]===0x41?2:b[0]===0x62?3:0)};
+}
+const hexs=a=>a.map(x=>x.toString(16).padStart(2,'0')).join(' ');
+
+function calc(f,b){
+ const [A,B,C,D,E,F]=b;
+ return new Function('b','A','B','C','D','E','F','return ('+f+')')(b,A,B,C,D,E,F);
+}
+function fmt(v){return typeof v==='number'?(Math.round(v*10)/10).toString():typeof v==='boolean'?(v?'sì':'no'):String(v)}
+
+function renderDash(){
+ const d=$('#dash');d.innerHTML='';
+ items.forEach((it,i)=>{
+  const c=document.createElement('div');c.className='card off';c.id='c'+i;
+  const n=document.createElement('div');n.className='n';n.textContent=it.n;
+  const v=document.createElement('div');v.className='v';v.textContent=/X/i.test(it.c)?'da configurare':'–';
+  c.append(n,v);d.append(c);
+ });
+}
+function setCard(i,txt,unit,al){
+ const c=$('#c'+i);if(!c)return;
+ c.className='card'+(al?' al':'');
+ const v=c.querySelector('.v');v.textContent=txt;
+ if(unit){const s=document.createElement('small');s.textContent=unit;v.append(s)}
+}
+
+async function loop(){
+ running=true;$('#bs').textContent='Ferma lettura';
+ try{wl=await navigator.wakeLock.request('screen')}catch(e){}
+ while(running){
+  for(let i=0;i<items.length&&running;i++){
+   const it=items[i];
+   if(!it.c||/X/i.test(it.c))continue;
+   const r=await send(it.c,2500),p=parse(r);
+   if(!p){setCard(i,'nessuna risposta');continue}
+   if(p.neg!==undefined){setCard(i,'rifiutato ('+p.neg.toString(16)+')');continue}
+   let v,al=false;
+   try{v=calc(it.f||'A',p.b)}catch(e){setCard(i,'formula errata');continue}
+   if(it.a){try{al=!!new Function('v','return ('+it.a+')')(v)}catch(e){}}
+   setCard(i,fmt(v),it.u,al);
+   if(al)alarms.add(it.n);else alarms.delete(it.n);
+   updAlarm();
+  }
+  await sleep(250);
+ }
+ $('#bs').textContent='Avvia lettura';
+ try{wl&&wl.release()}catch(e){}
+}
+
+function renderCfg(){
+ const h=$('#cfg');h.innerHTML='';
+ items.forEach((it,i)=>{
+  const w=document.createElement('div');w.className='cfg';
+  [['n','Nome'],['c','Comando'],['f','Formula'],['u','Unità'],['a','Allarme se (usa v)']].forEach(([k,l],j)=>{
+   const d=document.createElement('div');if(j===0||j===4)d.className='w';
+   const lb=document.createElement('label');lb.textContent=l;
+   const inp=document.createElement('input');inp.value=it[k]||'';inp.autocapitalize='off';inp.autocorrect='off';
+   inp.onchange=()=>{it[k]=inp.value.trim();save();renderDash()};
+   d.append(lb,inp);w.append(d);
+  });
+  const x=document.createElement('button');x.className='w';x.textContent='Elimina';
+  x.onclick=()=>{items.splice(i,1);save();renderCfg();renderDash()};
+  w.append(x);h.append(w);
+ });
+}
+
+async function scan(){
+ if(scanning){scanning=false;return}
+ scanning=true;$('#bz').textContent='Ferma scansione';
+ const a=parseInt($('#s1').value,16),z=parseInt($('#s2').value,16);
+ log('Scansione da '+$('#s1').value+' a '+$('#s2').value);
+ for(let d=a;d<=z&&scanning;d++){
+  const h=d.toString(16).toUpperCase().padStart(4,'0');
+  $('#sp').textContent=h;
+  const p=parse(await send('22'+h,1500));
+  if(p&&p.b)log('22'+h+' → '+hexs(p.b));
+ }
+ scanning=false;$('#bz').textContent='Avvia scansione';log('Scansione finita.');
+}
+
+$('#bc').onclick=connect;
+$('#bd').onclick=()=>{running=false;try{dev&&dev.gatt.disconnect()}catch(e){}};
+$('#bs').onclick=()=>{if(!chW){log('Prima connettiti all’adattatore.');return}running?running=false:loop()};
+$('#cs').onclick=async()=>{const c=$('#ci').value.trim();if(!c)return;log('> '+c);const r=await send(c,6000);log(r);const p=parse(r);if(p&&p.b)log('byte dati: '+hexs(p.b))};
+$('#cl').onclick=()=>{$('#log').textContent=''};
+$('#bz').onclick=scan;
+$('#ba').onclick=()=>{items.push({n:'Nuovo',c:'22XXXX',f:'A',u:'',a:''});save();renderCfg();renderDash()};
+$('#br').onclick=()=>{items=DEF.map(x=>({...x}));save();renderCfg();renderDash()};
+$('#diag').textContent='Web Bluetooth: '+(navigator.bluetooth?'disponibile':'NON disponibile')+' | pagina in cornice: '+(window.top!==window?'sì':'no');
+if(!navigator.bluetooth)log('Web Bluetooth non disponibile: apri questa pagina nel browser Bluefy.');
+window.addEventListener('error',e=>log('Errore script: '+e.message));
+renderCfg();renderDash();
+</script>
+</body>
+</html>
