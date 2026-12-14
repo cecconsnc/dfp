@@ -25,6 +25,7 @@ input{font:inherit;padding:8px;border-radius:8px;border:1px solid var(--line);ba
 .card .n{font-size:13px;color:var(--mut)}
 .card .v{font-size:34px;font-weight:700;font-variant-numeric:tabular-nums;letter-spacing:-.5px}
 .card .v small{font-size:14px;font-weight:400;color:var(--mut);margin-left:4px;letter-spacing:0}
+.raw{font:11px ui-monospace,Menlo,monospace;color:var(--mut);word-break:break-all}
 .card.al{border-color:var(--bad);border-width:2px}.card.off .v{color:var(--mut);font-size:16px;font-weight:400}
 .cfg{display:grid;grid-template-columns:1fr 1fr;gap:6px;background:var(--card);border:1px solid var(--line);border-radius:12px;padding:10px;margin-bottom:8px}
 .cfg .w{grid-column:1/3}
@@ -70,12 +71,17 @@ const DEF=[
 {n:'Giri motore',c:'010C',f:'(A*256+B)/4',u:'giri/min',a:''},
 {n:'Velocità',c:'010D',f:'A',u:'km/h',a:''},
 {n:'Temp. refrigerante',c:'0105',f:'A-40',u:'°C',a:''},
-{n:'Temp. DPF ingresso',c:'017C',f:'(B*256+C)/10-40',u:'°C',a:''},
-{n:'Fuliggine DPF',c:'22XXXX',f:'A',u:'%',a:''},
-{n:'Rigenerazione',c:'22XXXX',f:'A',u:'',a:'v>0'}];
+{n:'Fuliggine calcolata (114F)',c:'22114F',f:'(A*256+B)/100',u:'g',a:''},
+{n:'Fuliggine (208B)',c:'22208B',f:'(A*256+B)/100',u:'g',a:''},
+{n:'Fuliggine misurata (208C)',c:'22208C',f:'(A*256+B)/100',u:'g',a:''},
+{n:'Durata rigenerazione (207D)',c:'22207D',f:'A*256+B',u:'',a:'v>0'},
+{n:'Gas scarico 1',c:'22F478',f:'(B*256+C)/10-40',u:'°C',a:''},
+{n:'Gas scarico 2',c:'22F478',f:'(D*256+E)/10-40',u:'°C',a:''},
+{n:'Gas scarico 3',c:'22F478',f:'(b[5]*256+b[6])/10-40',u:'°C',a:''},
+{n:'Gas scarico 4',c:'22F478',f:'(b[7]*256+b[8])/10-40',u:'°C',a:''}];
 let items=DEF.map(x=>({...x}));
-try{const s=localStorage.getItem('dpf_items');if(s)items=JSON.parse(s)}catch(e){}
-const save=()=>{try{localStorage.setItem('dpf_items',JSON.stringify(items))}catch(e){}};
+try{const s=localStorage.getItem('dpf_items2');if(s)items=JSON.parse(s)}catch(e){}
+const save=()=>{try{localStorage.setItem('dpf_items2',JSON.stringify(items))}catch(e){}};
 
 let dev,chW,chN,buf='',waiter=null,queue=Promise.resolve(),running=false,scanning=false,actx,beepT=null,wl=null;
 const enc=new TextEncoder(),dec=new TextDecoder();
@@ -165,11 +171,13 @@ function renderDash(){
   c.append(n,v);d.append(c);
  });
 }
-function setCard(i,txt,unit,al){
+function setCard(i,txt,unit,al,raw){
  const c=$('#c'+i);if(!c)return;
  c.className='card'+(al?' al':'');
  const v=c.querySelector('.v');v.textContent=txt;
  if(unit){const s=document.createElement('small');s.textContent=unit;v.append(s)}
+ let r=c.querySelector('.raw');if(!r){r=document.createElement('div');r.className='raw';c.append(r)}
+ r.textContent=raw||'';
 }
 
 async function loop(){
@@ -185,7 +193,7 @@ async function loop(){
    let v,al=false;
    try{v=calc(it.f||'A',p.b)}catch(e){setCard(i,'formula errata');continue}
    if(it.a){try{al=!!new Function('v','return ('+it.a+')')(v)}catch(e){}}
-   setCard(i,fmt(v),it.u,al);
+   setCard(i,fmt(v),it.u,al,hexs(p.b));
    if(al)alarms.add(it.n);else alarms.delete(it.n);
    updAlarm();
   }
